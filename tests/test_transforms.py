@@ -91,3 +91,57 @@ def test_full_pipeline_on_local_store(spark, tmp_path):
     bronze_batch(spark, store, str(vol))
     silver(store)
     assert store.read("silver_daily_prices").count() == 1200
+
+
+def prices(spark, rows):
+    """rows: (symbol, day_offset, close, volume). OHLC all equal to close."""
+    data = [(s, date(2026, 1, 1 + i), float(c), float(c), float(c), float(c), v, float(c), 1.0)
+            for s, i, c, v in rows]
+    return spark.createDataFrame(
+        data, "symbol string, trade_date date, open double, high double, low double, close double, "
+              "volume long, close_raw double, adj_factor double")
+
+
+def test_each_quality_rule_flags_its_own_issue(spark):
+    bad = [
+        ("A", d(0), 10.0, 11.0, 9.0, 10.0, 100),    # valid
+        ("B", d(0), 10.0, 11.0, 9.0, 10.0, -5),     # negative volume
+        ("C", d(0), 10.0, 11.0, 9.0, 12.0, 100),    # close above high
+        ("D", d(0), 12.0, 11.0, 9.0, 10.0, 100),    # open above high
+    ]
+    bronze = T.to_bronze(raw_rows(spark, bad), use_file_metadata=False).withColumnRenamed("date", "trade_date")
+    out = T.quality_flags(bronze)
+    flags = {r["symbol"]: r["_dq_issue"] for r in out.collect()}
+    assert flags == {"A": None, "B": "negative_volume", "C": "close_outside_range", "D": "open_outside_range"}
+
+
+def test_market_breadth_counts_and_ratio(spark):
+    fct = T.fct_daily_prices(prices(spark, [
+        ("UP1", 0, 10, 200_000), ("UP1", 1, 11, 200_000),
+        ("UP2", 0, 10, 200_000), ("UP2", 1, 10.5, 200_000),
+        ("DN1", 0, 10, 200_000), ("DN1", 1, 9, 200_000),
+    ]))
+    day2 = T.mart_market_breadth(fct).filter(F.col("trade_date") == date(2026, 1, 2)).first()
+    assert day2["stocks_traded"] == 3 and day2["advancers"] == 2 and day2["decliners"] == 1
+    assert day2["breadth_ratio"] == 2.0
+
+
+def test_sector_rollup_and_unknown_bucket(spark):
+    fct = T.fct_daily_prices(prices(spark, [
+        ("BNK1", 0, 10, 200_000), ("BNK1", 1, 11, 200_000),
+        ("BNK2", 0, 10, 200_000), ("BNK2", 1, 9, 200_000),
+        ("ORPH", 0, 10, 200_000), ("ORPH", 1, 10.5, 200_000),   # not in the stocks table
+    ]))
+    stocks = spark.createDataFrame([("bnk1", "BANKS"), (" BNK2", "BANKS")], "symbol string, sector string")
+    res = {r["sector"]: r for r in T.mart_sector_daily(fct, stocks).collect()}
+    assert res["BANKS"]["stocks"] == 2 and res["BANKS"]["advancers"] == 1 and res["BANKS"]["decliners"] == 1
+    assert res["BANKS"]["avg_pct_change"] == 0.0
+    assert res["UNKNOWN"]["stocks"] == 1
+
+
+def test_moving_average_and_first_day_return(spark):
+    fct = T.fct_daily_prices(prices(spark, [("S", i, c, 200_000) for i, c in enumerate([10, 20, 30])]))
+    rows = fct.orderBy("trade_date").collect()
+    assert rows[0]["pct_change"] is None                      # no previous close on day one
+    assert rows[1]["pct_change"] == 100.0
+    assert rows[2]["sma_20"] == 20.0                          # mean of the three closes so far
