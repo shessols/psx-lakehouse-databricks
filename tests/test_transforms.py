@@ -145,3 +145,40 @@ def test_moving_average_and_first_day_return(spark):
     assert rows[0]["pct_change"] is None                      # no previous close on day one
     assert rows[1]["pct_change"] == 100.0
     assert rows[2]["sma_20"] == 20.0                          # mean of the three closes so far
+
+
+def month_ends(spark, rows):
+    """rows: (symbol, month_number_2026, close, value_traded) -> one gold-fact row per month."""
+    data = [(s, date(2026, m, 25), float(c), float(v)) for s, m, c, v in rows]
+    return spark.createDataFrame(data, "symbol string, trade_date date, close double, value_traded double")
+
+
+MOMENTUM_ROWS = [
+    # A wins Jan->Feb, B wins Feb->Mar; C has huge moves but trades too little to count
+    ("A", 1, 10, 1_000), ("A", 2, 20, 1_000), ("A", 3, 22, 1_000), ("A", 4, 22, 1_000),
+    ("B", 1, 10, 1_000), ("B", 2, 11, 1_000), ("B", 3, 22, 1_000), ("B", 4, 11, 1_000),
+    ("C", 1, 10, 100), ("C", 2, 100, 100), ("C", 3, 100, 100), ("C", 4, 100, 100),
+]
+
+
+def test_momentum_buys_last_months_winner_and_tracks_next_month(spark):
+    out = T.mart_momentum_monthly(month_ends(spark, MOMENTUM_ROWS), top_n=1, lookback=1,
+                                  min_value_traded=500).orderBy("month").collect()
+    # Jan has no lookback return yet and Apr has no next month, so two months remain
+    assert [r["month"] for r in out] == [date(2026, 2, 1), date(2026, 3, 1)]
+    feb, mar = out
+    assert feb["momentum_basket"] == "A" and mar["momentum_basket"] == "B"
+    assert feb["eligible_stocks"] == 2                         # C filtered out by value traded
+    assert feb["momentum_ret"] == 0.1 and feb["market_ret"] == 0.55
+    assert mar["momentum_ret"] == -0.5 and mar["market_ret"] == -0.25
+    assert mar["momentum_growth"] == 0.55 and mar["market_growth"] == 1.1625
+
+
+def test_strategy_summary_annual_return_and_drawdown(spark):
+    momentum = T.mart_momentum_monthly(month_ends(spark, MOMENTUM_ROWS), top_n=1, lookback=1,
+                                       min_value_traded=500)
+    res = {r["strategy"]: r for r in T.strategy_summary(momentum).collect()}
+    mom, mkt = res["Momentum top 10 (12-month)"], res["Market, equal weight"]
+    assert mom["months"] == 2 and mkt["months"] == 2
+    assert mom["annual_return_pct"] == -97.23 and mom["worst_drawdown_pct"] == -50.0
+    assert mkt["annual_return_pct"] == 146.81 and mkt["worst_drawdown_pct"] == -25.0
