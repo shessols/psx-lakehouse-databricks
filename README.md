@@ -44,7 +44,7 @@ flowchart LR
 | Silver | `silver_quarantine` | stock-day | Rows that broke a rule, with `_dq_issue` |
 | Silver | `silver_adjusted_prices` | stock-day | Prices back-adjusted for splits and bonus shares |
 | Silver | `silver_corporate_actions` | event | Days where the move broke PSX's price limit |
-| Gold | `gold_fct_daily_prices` | stock-day | % change, value traded, SMA 20/50/200, 52-week high/low, liquidity flag |
+| Gold | `gold_fct_daily_prices` | stock-day | % change, value traded, SMA 20/50/200, 20-day volatility, 52-week high/low, liquidity flag |
 | Gold | `gold_daily_movers` | stock-day | Top 5 losers and gainers among liquid stocks |
 | Gold | `gold_sector_daily` | sector-day | Advancers, decliners, average move, value traded |
 | Gold | `gold_market_breadth` | day | Breadth ratio, new 52-week highs and lows |

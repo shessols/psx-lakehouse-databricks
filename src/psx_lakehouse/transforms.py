@@ -15,6 +15,7 @@ PRICE_COLS = ["open", "high", "low", "close"]
 LIMIT_PCT, LIMIT_RS, TOLERANCE = 0.10, 1.0, 0.005
 
 MIN_PRICE, MIN_VOLUME = 5.0, 100_000  # "liquid" stock filter for movers
+TRADING_DAYS_PER_YEAR = 248  # PSX sessions in a typical year
 
 
 # ---------------------------------------------------------------- bronze
@@ -92,7 +93,11 @@ def adjust_corporate_actions(silver: DataFrame) -> tuple[DataFrame, DataFrame]:
 
 # ---------------------------------------------------------------- gold
 def fct_daily_prices(adj: DataFrame) -> DataFrame:
-    """One row per stock per day with returns, moving averages and 52-week range."""
+    """One row per stock per day with returns, moving averages, volatility and 52-week range.
+
+    `volatility_20d` is the annualised standard deviation of the last 20 daily % changes
+    (in %), left null until a stock has 20 of them so a young listing never looks calm.
+    """
     w = Window.partitionBy("symbol").orderBy("trade_date")
     def last(n):
         return w.rowsBetween(-(n - 1), 0)
@@ -104,8 +109,11 @@ def fct_daily_prices(adj: DataFrame) -> DataFrame:
             .withColumn("sma_50", F.round(F.avg("close").over(last(50)), 4))
             .withColumn("sma_200", F.round(F.avg("close").over(last(200)), 4))
             .withColumn("avg_volume_20", F.round(F.avg("volume").over(last(20)), 0))
-            .withColumn("high_52w", F.max("high").over(last(248)))
-            .withColumn("low_52w", F.min("low").over(last(248)))
+            .withColumn("volatility_20d", F.when(
+                F.count("pct_change").over(last(20)) == 20,
+                F.round(F.stddev_samp("pct_change").over(last(20)) * F.sqrt(F.lit(TRADING_DAYS_PER_YEAR)), 3)))
+            .withColumn("high_52w", F.max("high").over(last(TRADING_DAYS_PER_YEAR)))
+            .withColumn("low_52w", F.min("low").over(last(TRADING_DAYS_PER_YEAR)))
             .withColumn("is_liquid", (F.col("close_raw") >= MIN_PRICE) & (F.col("volume") >= MIN_VOLUME)))
 
 

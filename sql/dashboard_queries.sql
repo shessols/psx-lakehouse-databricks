@@ -33,3 +33,11 @@ ORDER BY run_at DESC, check;
 -- 6. Delta time travel: how the fact table looked at an earlier version
 DESCRIBE HISTORY workspace.psx.gold_fct_daily_prices;
 -- SELECT count(*) FROM workspace.psx.gold_fct_daily_prices VERSION AS OF 0;
+
+-- 7. Most volatile liquid stocks today (annualised 20-day volatility of daily % change)
+SELECT symbol, close, pct_change, volatility_20d, value_traded
+FROM workspace.psx.gold_fct_daily_prices
+WHERE trade_date = (SELECT max(trade_date) FROM workspace.psx.gold_fct_daily_prices)
+  AND is_liquid AND volatility_20d IS NOT NULL
+ORDER BY volatility_20d DESC
+LIMIT 10;

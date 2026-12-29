@@ -1,5 +1,7 @@
 from datetime import date, datetime, timedelta
 
+import pytest
+
 from pyspark.sql import functions as F
 
 from psx_lakehouse import transforms as T
@@ -182,3 +184,27 @@ def test_strategy_summary_annual_return_and_drawdown(spark):
     assert mom["months"] == 2 and mkt["months"] == 2
     assert mom["annual_return_pct"] == -97.23 and mom["worst_drawdown_pct"] == -50.0
     assert mkt["annual_return_pct"] == 146.81 and mkt["worst_drawdown_pct"] == -25.0
+
+
+def test_volatility_20d_is_null_until_20_returns_then_annualised(spark):
+    import math
+    import statistics
+
+    closes = [100.0]
+    for i in range(30):                                    # alternate +2% / -1% days
+        closes.append(closes[-1] * (1.02 if i % 2 == 0 else 0.99))
+    fct = T.fct_daily_prices(prices(spark, [("V", i, c, 200_000) for i, c in enumerate(closes)]))
+    rows = fct.orderBy("trade_date").collect()
+    # day 0 has no return, so the first full 20-return window ends on day 20
+    assert all(r["volatility_20d"] is None for r in rows[:20])
+    last20 = [r["pct_change"] for r in rows[-20:]]
+    expected = round(statistics.stdev(last20) * math.sqrt(T.TRADING_DAYS_PER_YEAR), 3)
+    assert rows[-1]["volatility_20d"] == pytest.approx(expected, abs=0.001)
+    assert rows[-1]["volatility_20d"] > 20                 # ~1.5% daily swings is ~24% a year
+
+
+def test_volatility_20d_is_zero_for_a_steady_climb(spark):
+    closes = [100.0 * 1.01 ** i for i in range(25)]
+    fct = T.fct_daily_prices(prices(spark, [("S", i, c, 200_000) for i, c in enumerate(closes)]))
+    last = fct.orderBy(F.col("trade_date").desc()).first()
+    assert last["volatility_20d"] == pytest.approx(0.0, abs=0.01)
