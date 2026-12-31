@@ -89,6 +89,7 @@ def test_full_pipeline_on_local_store(spark, tmp_path):
     mom = store.read("gold_momentum_monthly")
     assert mom.count() > 0
     assert store.read("gold_strategy_summary").count() == 2
+    assert store.read("gold_volume_spikes").count() == 0   # steady 500k volume every day
     # rerun: silver upsert must stay duplicate-free
     bronze_batch(spark, store, str(vol))
     silver(store)
@@ -208,3 +209,20 @@ def test_volatility_20d_is_zero_for_a_steady_climb(spark):
     fct = T.fct_daily_prices(prices(spark, [("S", i, c, 200_000) for i, c in enumerate(closes)]))
     last = fct.orderBy(F.col("trade_date").desc()).first()
     assert last["volatility_20d"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_volume_spikes_use_the_20_sessions_before_the_day(spark):
+    rows = [("SPK", i, 10.0, 200_000) for i in range(20)] + [("SPK", 20, 11.0, 1_000_000)]
+    rows += [("NEW", i, 10.0, 200_000) for i in range(10)] + [("NEW", 10, 10.0, 2_000_000)]
+    rows += [("CALM", i, 10.0, 200_000) for i in range(21)]
+    spikes = T.mart_volume_spikes(T.fct_daily_prices(prices(spark, rows))).collect()
+    assert [r["symbol"] for r in spikes] == ["SPK"]          # NEW has only 10 earlier sessions
+    spk = spikes[0]
+    assert spk["volume_ratio"] == 5.0 and spk["avg_volume_prev_20"] == 200_000
+    assert spk["pct_change"] == 10.0 and spk["spike_rank"] == 1
+
+
+def test_volume_spikes_skip_illiquid_and_small_spikes(spark):
+    rows = [("PENNY", i, 2.0, 200_000) for i in range(20)] + [("PENNY", 20, 2.0, 2_000_000)]
+    rows += [("MILD", i, 10.0, 200_000) for i in range(20)] + [("MILD", 20, 10.0, 500_000)]
+    assert T.mart_volume_spikes(T.fct_daily_prices(prices(spark, rows))).count() == 0

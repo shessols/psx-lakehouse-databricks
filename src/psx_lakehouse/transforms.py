@@ -129,6 +129,27 @@ def mart_daily_movers(fct: DataFrame, top_n: int = 5) -> DataFrame:
                           "loser_rank", "gainer_rank"))
 
 
+def mart_volume_spikes(fct: DataFrame, min_ratio: float = 3.0) -> DataFrame:
+    """Liquid stocks trading at least `min_ratio` times their usual volume that day.
+
+    Usual volume is the average of the 20 sessions BEFORE the day, so the spike
+    itself does not raise its own baseline. A stock needs 20 earlier sessions to
+    qualify. A spike shows interest, not direction.
+    """
+    w = Window.partitionBy("symbol").orderBy("trade_date")
+    prev20 = w.rowsBetween(-20, -1)
+    df = (fct.withColumn("avg_volume_prev_20", F.avg("volume").over(prev20))
+             .withColumn("_n_prev", F.count("volume").over(prev20)))
+    spikes = (df.filter(F.col("is_liquid") & (F.col("_n_prev") == 20) & (F.col("avg_volume_prev_20") > 0))
+                .withColumn("volume_ratio", F.round(F.col("volume") / F.col("avg_volume_prev_20"), 2))
+                .filter(F.col("volume_ratio") >= min_ratio))
+    by_day = Window.partitionBy("trade_date").orderBy(F.col("volume_ratio").desc(), "symbol")
+    return (spikes.withColumn("spike_rank", F.row_number().over(by_day))
+                  .select("trade_date", "symbol", "close", "pct_change", "volume",
+                          F.round("avg_volume_prev_20", 0).alias("avg_volume_prev_20"),
+                          "volume_ratio", "value_traded", "spike_rank"))
+
+
 def mart_sector_daily(fct: DataFrame, stocks: DataFrame) -> DataFrame:
     """Sector advancers, decliners, average move and value traded per day."""
     s = stocks.select(F.upper(F.trim("symbol")).alias("symbol"),

@@ -14,7 +14,7 @@ flowchart LR
     B -->|rule breaks| Q[(Quarantine)]
     S -->|split / bonus back-adjustment| SA[(Silver adjusted)]
     SA --> G1[(Gold fact<br/>returns, SMAs, 52w range)]
-    G1 --> G2[(Gold marts<br/>movers, sectors, breadth, momentum)]
+    G1 --> G2[(Gold marts<br/>movers, sectors, breadth, volume spikes, momentum)]
     G2 --> D[Databricks SQL dashboard]
     G2 --> QC{{Quality checks<br/>fail the job}}
     W{{Databricks Workflow<br/>Mon–Fri 19:00 PKT}} -.runs.-> A & V & B & S & G1 & QC
@@ -48,6 +48,7 @@ flowchart LR
 | Gold | `gold_daily_movers` | stock-day | Top 5 losers and gainers among liquid stocks |
 | Gold | `gold_sector_daily` | sector-day | Advancers, decliners, average move, value traded |
 | Gold | `gold_market_breadth` | day | Breadth ratio, new 52-week highs and lows |
+| Gold | `gold_volume_spikes` | stock-day | Liquid stocks trading 3x or more their usual volume (20 sessions before), ranked |
 | Gold | `gold_momentum_monthly` | month | Top-10 12-month momentum basket vs the market, next-month returns |
 | Gold | `gold_strategy_summary` | strategy | Annual return and worst drawdown |
 | Ops | `quality_log` | check × run | Every check result, every run |

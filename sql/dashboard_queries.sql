@@ -41,3 +41,9 @@ WHERE trade_date = (SELECT max(trade_date) FROM workspace.psx.gold_fct_daily_pri
   AND is_liquid AND volatility_20d IS NOT NULL
 ORDER BY volatility_20d DESC
 LIMIT 10;
+
+-- 8. Today's volume spikes: liquid stocks at 3x or more their usual volume
+SELECT spike_rank, symbol, close, pct_change, volume, avg_volume_prev_20, volume_ratio
+FROM workspace.psx.gold_volume_spikes
+WHERE trade_date = (SELECT max(trade_date) FROM workspace.psx.gold_volume_spikes)
+ORDER BY spike_rank;

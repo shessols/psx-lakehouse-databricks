@@ -125,6 +125,7 @@ def gold(store) -> dict:
     store.overwrite(T.mart_daily_movers(fct), "gold_daily_movers", cluster_by=["trade_date"])
     store.overwrite(T.mart_sector_daily(fct, store.read("silver_stocks")), "gold_sector_daily")
     store.overwrite(T.mart_market_breadth(fct), "gold_market_breadth")
+    store.overwrite(T.mart_volume_spikes(fct), "gold_volume_spikes", cluster_by=["trade_date"])
     mom = T.mart_momentum_monthly(fct)
     store.overwrite(mom, "gold_momentum_monthly")
     store.overwrite(T.strategy_summary(store.read("gold_momentum_monthly")), "gold_strategy_summary")
